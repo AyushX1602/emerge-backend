@@ -65,6 +65,13 @@ async def lifespan(app: FastAPI):
         print(f"❌ Failed to load YOLO model: {e}")
         raise
     
+    # Load Fire/Smoke detection model
+    try:
+        STATE.fire_model = YOLO(FIRE_MODEL_PATH)
+        print(f"✅ Fire/Smoke model loaded: {FIRE_MODEL_PATH}")
+    except Exception as e:
+        print(f"⚠️ Fire/Smoke model failed to load: {e}")
+    
     if CONFIG.enable_cnn_verification and CNN_AVAILABLE:
         try:
             STATE.cnn_verifier = CNNAccidentVerifier(
@@ -111,6 +118,7 @@ SCRIPT_DIR = Path(__file__).parent
 PROJECT_ROOT = SCRIPT_DIR.parent
 MODEL_PATH = str(PROJECT_ROOT / "yolov8s.pt")
 CNN_MODEL_PATH = str(PROJECT_ROOT / "models" / "tf_lite_model.tflite")
+FIRE_MODEL_PATH = str(PROJECT_ROOT / "weights" / "fire_smoke_best.pt")
 
 # Detection parameters
 class DetectionConfig(BaseModel):
@@ -124,6 +132,9 @@ class DetectionConfig(BaseModel):
     speed_threshold: float = 1.0
     backend_url: str = "http://localhost:5000"  # Backend API URL
     auto_notify_backend: bool = True  # Automatically notify backend on detection
+    # Fire detection config
+    fire_confidence_threshold: float = 0.4
+    fire_cooldown: int = 30
 
 # Global configuration
 CONFIG = DetectionConfig()
@@ -134,14 +145,18 @@ class DetectionState:
     def __init__(self):
         self.yolo_model = None
         self.cnn_verifier = None
+        self.fire_model = None
         self.webcam = None
         self.webcam_active = False
         self.webcam_detection_active = False
         self.prev_centers = {}
         self.stop_start_time = {}
         self.last_accident_time = 0
+        self.last_fire_alert_time = 0
         self.accident_count = 0
+        self.fire_alert_count = 0
         self.accident_history = []
+        self.fire_alert_history = []
     
     def reset_tracking(self):
         """Reset tracking data"""
@@ -188,7 +203,14 @@ class HealthResponse(BaseModel):
     status: str
     model_loaded: bool
     cnn_available: bool
+    fire_model_loaded: bool = False
     timestamp: str
+
+class FireFrameRequest(BaseModel):
+    frame_base64: str
+    camera_id: Optional[str] = "UNKNOWN"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
   
 STATE = DetectionState()
 
@@ -556,15 +578,18 @@ def process_frame(frame: np.ndarray) -> tuple:
 async def root():
     """Root endpoint with API information"""
     return {
-        "message": "EMERGE AI - Accident Detection API (Backend-Orchestrated Mode)",
+        "message": "EMERGE AI - Accident & Fire Detection API (Backend-Orchestrated Mode)",
         "version": "1.0.0",
         "mode": "backend-orchestrated",
         "endpoints": {
             "health": "/health",
             "detect_camera": "/detect/camera (POST)",
-            "detect_video": "/detect/video (POST)"
+            "detect_video": "/detect/video (POST)",
+            "detect_fire_frame": "/detect/fire/frame (POST)",
+            "detect_fire_camera": "/detect/fire/camera (POST)",
+            "detect_fire_video": "/detect/fire/video (POST)"
         },
-        "note": "Other endpoints are commented out. Backend manages cameras and video sources."
+        "note": "Backend manages cameras and video sources."
     }
 
 
@@ -575,6 +600,7 @@ async def health_check():
         status="healthy" if STATE.yolo_model is not None else "unhealthy",
         model_loaded=STATE.yolo_model is not None,
         cnn_available=STATE.cnn_verifier is not None,
+        fire_model_loaded=STATE.fire_model is not None,
         timestamp=datetime.now().isoformat()
     )
 
@@ -1331,6 +1357,452 @@ async def detect_video(
 #     pass
 #
 # Full webcam implementation available in git history if needed
+
+
+# ============================================================================
+# FIRE & SMOKE DETECTION ENDPOINTS
+# ============================================================================
+
+def notify_backend_fire(fire_data: dict) -> bool:
+    """Notify the Node.js backend about fire/smoke detection"""
+    if not CONFIG.auto_notify_backend:
+        print("⚠️ Backend notification disabled (auto_notify_backend=False)", flush=True)
+        return False
+    
+    try:
+        backend_endpoint = f"{CONFIG.backend_url}/api/ai/fire-callback"
+        
+        print(f"\n🔥 Notifying backend (fire) at {backend_endpoint}...", flush=True)
+        print(f"   Data: {json.dumps(fire_data, indent=2)}", flush=True)
+        
+        response = requests.post(
+            backend_endpoint,
+            json=fire_data,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        
+        print(f"   Response status: {response.status_code}", flush=True)
+        
+        if response.status_code in [200, 201]:
+            try:
+                result = response.json()
+                print(f"✅ Backend notified (fire): {result.get('message', 'OK')}", flush=True)
+                return True
+            except Exception as parse_err:
+                print(f"✅ Backend notified (fire, status {response.status_code})", flush=True)
+                return True
+        else:
+            print(f"⚠️ Backend returned {response.status_code}: {response.text}", flush=True)
+            return False
+            
+    except requests.exceptions.ConnectionError:
+        print(f"❌ Backend not reachable at {CONFIG.backend_url}", flush=True)
+        return False
+    except requests.exceptions.Timeout:
+        print(f"❌ Backend request timeout (>10s)", flush=True)
+        return False
+    except Exception as e:
+        print(f"❌ Fire backend notification failed: {e}", flush=True)
+        return False
+
+
+def calculate_fire_severity(detections: list) -> str:
+    """Calculate fire severity based on detections"""
+    if not detections:
+        return "LOW"
+    
+    max_confidence = max(d.get("confidence", 0) for d in detections)
+    has_fire = any(d.get("class_name") == "fire" for d in detections)
+    has_smoke = any(d.get("class_name") == "smoke" for d in detections)
+    total_area = sum(
+        (d.get("box", {}).get("x2", 0) - d.get("box", {}).get("x1", 0)) *
+        (d.get("box", {}).get("y2", 0) - d.get("box", {}).get("y1", 0))
+        for d in detections
+    )
+    
+    # HIGH: fire detected with high confidence, or both fire and smoke
+    if (has_fire and max_confidence >= 0.7) or (has_fire and has_smoke):
+        return "HIGH"
+    # MEDIUM: fire with lower confidence, or smoke with high confidence
+    elif has_fire or (has_smoke and max_confidence >= 0.6):
+        return "MEDIUM"
+    else:
+        return "LOW"
+
+
+def process_fire_frame(frame: np.ndarray) -> dict:
+    """
+    Run fire/smoke detection on a single frame.
+    Returns dict with detections list, fire_detected, smoke_detected.
+    """
+    if STATE.fire_model is None:
+        raise HTTPException(status_code=500, detail="Fire/Smoke model not loaded")
+    
+    results = STATE.fire_model(frame, conf=CONFIG.fire_confidence_threshold, verbose=False)
+    
+    detections = []
+    fire_detected = False
+    smoke_detected = False
+    max_confidence = 0.0
+    
+    if results and len(results) > 0 and results[0].boxes is not None:
+        for box in results[0].boxes:
+            cls_id = int(box.cls[0])
+            conf = float(box.conf[0])
+            x1, y1, x2, y2 = [int(c) for c in box.xyxy[0].cpu().numpy()]
+            
+            class_name = results[0].names.get(cls_id, f"class_{cls_id}")
+            
+            if "fire" in class_name.lower():
+                fire_detected = True
+            if "smoke" in class_name.lower():
+                smoke_detected = True
+            
+            max_confidence = max(max_confidence, conf)
+            
+            detections.append({
+                "class_id": cls_id,
+                "class_name": class_name,
+                "confidence": round(conf, 3),
+                "box": {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+            })
+    
+    return {
+        "detections": detections,
+        "fire_detected": fire_detected,
+        "smoke_detected": smoke_detected,
+        "max_confidence": round(max_confidence, 3)
+    }
+
+
+@app.post("/detect/fire/frame")
+async def detect_fire_frame(request: FireFrameRequest):
+    """
+    Detect fire/smoke in a single base64-encoded frame.
+    
+    Args:
+        request: FireFrameRequest with base64 frame and optional location info
+    
+    Returns:
+        Fire detection results
+    """
+    try:
+        frame = decode_frame(request.frame_base64)
+        
+        result = process_fire_frame(frame)
+        
+        # Determine alert type
+        alert_type = "NONE"
+        if result["fire_detected"] and result["smoke_detected"]:
+            alert_type = "FIRE_AND_SMOKE"
+        elif result["fire_detected"]:
+            alert_type = "FIRE"
+        elif result["smoke_detected"]:
+            alert_type = "SMOKE"
+        
+        severity = calculate_fire_severity(result["detections"])
+        
+        response_data = {
+            "fire_detected": result["fire_detected"],
+            "smoke_detected": result["smoke_detected"],
+            "alert_type": alert_type,
+            "detections": result["detections"],
+            "confidence": result["max_confidence"],
+            "severity": severity,
+            "latitude": request.latitude,
+            "longitude": request.longitude,
+            "camera_id": request.camera_id,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+        # Notify backend if fire or smoke detected
+        if result["fire_detected"] or result["smoke_detected"]:
+            current_time = time.time()
+            if current_time - STATE.last_fire_alert_time > CONFIG.fire_cooldown:
+                STATE.last_fire_alert_time = current_time
+                STATE.fire_alert_count += 1
+                STATE.fire_alert_history.append(response_data)
+                
+                if CONFIG.auto_notify_backend:
+                    notify_backend_fire(response_data)
+        
+        return response_data
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Fire detection failed: {str(e)}")
+
+
+@app.post("/detect/fire/camera")
+async def detect_fire_from_camera(request: CameraDetectionRequest):
+    """
+    Process video from a registered camera for fire/smoke detection.
+    Backend provides camera info including location and video source.
+    
+    Args:
+        request: Camera detection request with camera_id, location, and video source
+        
+    Returns:
+        Fire detection results (automatically sent to backend callback)
+    """
+    try:
+        print(f"\n🔥 Fire detection for camera: {request.camera_id}")
+        print(f"   Location: {request.latitude}, {request.longitude}")
+        print(f"   Stream type: {request.stream_type}")
+        
+        video_source = None
+        if request.stream_url:
+            video_source = request.stream_url
+        elif request.video_path:
+            video_source = request.video_path
+        else:
+            raise HTTPException(status_code=400, detail="No video source provided")
+        
+        cap = cv2.VideoCapture(video_source)
+        if not cap.isOpened():
+            raise HTTPException(status_code=400, detail=f"Failed to open video source: {video_source}")
+        
+        FPS = int(cap.get(cv2.CAP_PROP_FPS)) or 30
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        
+        if request.duration_seconds:
+            duration_frames = FPS * request.duration_seconds
+            total_frames = min(total_frames, duration_frames) if total_frames > 0 else duration_frames
+        
+        print(f"   FPS: {FPS}, Estimated frames: {total_frames}")
+        
+        fire_alerts = []
+        alert_count = 0
+        frame_count = 0
+        last_alert_time = 0
+        
+        # Analyze every Nth frame for efficiency (fire doesn't need every frame)
+        analyze_every_n = max(1, FPS // 2)  # ~2 frames per second
+        
+        try:
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                
+                frame_count += 1
+                
+                # Skip frames for efficiency
+                if frame_count % analyze_every_n != 0:
+                    continue
+                
+                # Run fire detection
+                result = process_fire_frame(frame)
+                
+                if result["fire_detected"] or result["smoke_detected"]:
+                    current_time = time.time()
+                    
+                    if current_time - last_alert_time > CONFIG.fire_cooldown:
+                        last_alert_time = current_time
+                        alert_count += 1
+                        
+                        alert_type = "NONE"
+                        if result["fire_detected"] and result["smoke_detected"]:
+                            alert_type = "FIRE_AND_SMOKE"
+                        elif result["fire_detected"]:
+                            alert_type = "FIRE"
+                        elif result["smoke_detected"]:
+                            alert_type = "SMOKE"
+                        
+                        severity = calculate_fire_severity(result["detections"])
+                        
+                        alert_data = {
+                            "fire_detected": result["fire_detected"],
+                            "smoke_detected": result["smoke_detected"],
+                            "alert_type": alert_type,
+                            "detections": result["detections"],
+                            "confidence": result["max_confidence"],
+                            "severity": severity,
+                            "latitude": request.latitude,
+                            "longitude": request.longitude,
+                            "camera_id": request.camera_id,
+                            "detection_source": "camera_stream",
+                            "frame_number": frame_count,
+                            "timestamp": datetime.now().isoformat()
+                        }
+                        
+                        fire_alerts.append(alert_data)
+                        
+                        print(f"\n🔥 FIRE/SMOKE ALERT #{alert_count} (Camera: {request.camera_id})")
+                        print(f"   Type: {alert_type}, Severity: {severity}")
+                        print(f"   Confidence: {result['max_confidence']:.2f}")
+                        print(f"   Detections: {len(result['detections'])}")
+                        
+                        # Notify backend
+                        if CONFIG.auto_notify_backend:
+                            try:
+                                notify_backend_fire(alert_data)
+                            except Exception as e:
+                                print(f"⚠️ Fire backend notification failed: {e}")
+                
+                # Break conditions
+                if request.duration_seconds and frame_count >= total_frames:
+                    break
+        
+        finally:
+            cap.release()
+        
+        print(f"\n✅ Fire detection complete for camera {request.camera_id}")
+        print(f"   Frames processed: {frame_count}")
+        print(f"   Fire/Smoke alerts: {alert_count}")
+        
+        return {
+            "status": "completed",
+            "camera_id": request.camera_id,
+            "frames_processed": frame_count,
+            "frames_analyzed": frame_count // analyze_every_n,
+            "fire_alerts_detected": alert_count,
+            "fire_alerts": fire_alerts
+        }
+        
+    except Exception as e:
+        print(f"❌ Error in fire detection for camera: {str(e)}", flush=True)
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/detect/fire/video")
+async def detect_fire_video(
+    file: UploadFile = File(...),
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    camera_id: Optional[str] = "VIDEO_UPLOAD"
+):
+    """
+    Process uploaded video file for fire/smoke detection.
+    
+    Args:
+        file: Video file upload
+        latitude: Optional latitude
+        longitude: Optional longitude
+        camera_id: Optional camera identifier
+        
+    Returns:
+        Fire detection results
+    """
+    try:
+        print(f"\n🔥 Fire detection on video: {file.filename}")
+        
+        contents = await file.read()
+        
+        temp_fd, temp_path = tempfile.mkstemp(suffix=".mp4")
+        try:
+            os.write(temp_fd, contents)
+        finally:
+            os.close(temp_fd)
+        
+        # Auto-detect location if not provided
+        if latitude is None or longitude is None:
+            lat_video, lon_video = get_gps_from_video(temp_path)
+            if lat_video and lon_video:
+                latitude, longitude = lat_video, lon_video
+            else:
+                lat_ip, lon_ip = get_location_from_ip()
+                if lat_ip and lon_ip:
+                    latitude, longitude = lat_ip, lon_ip
+        
+        cap = cv2.VideoCapture(temp_path)
+        if not cap.isOpened():
+            raise HTTPException(status_code=400, detail="Failed to open uploaded video")
+        
+        FPS = int(cap.get(cv2.CAP_PROP_FPS)) or 30
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        
+        fire_alerts = []
+        alert_count = 0
+        frame_count = 0
+        last_alert_time = 0
+        
+        # Analyze every Nth frame
+        analyze_every_n = max(1, FPS // 2)
+        
+        print(f"   FPS: {FPS}, Total frames: {total_frames}, Analyzing every {analyze_every_n}th frame")
+        
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            
+            frame_count += 1
+            
+            if frame_count % analyze_every_n != 0:
+                continue
+            
+            result = process_fire_frame(frame)
+            
+            if result["fire_detected"] or result["smoke_detected"]:
+                current_time = time.time()
+                
+                if current_time - last_alert_time > CONFIG.fire_cooldown:
+                    last_alert_time = current_time
+                    alert_count += 1
+                    
+                    alert_type = "NONE"
+                    if result["fire_detected"] and result["smoke_detected"]:
+                        alert_type = "FIRE_AND_SMOKE"
+                    elif result["fire_detected"]:
+                        alert_type = "FIRE"
+                    elif result["smoke_detected"]:
+                        alert_type = "SMOKE"
+                    
+                    severity = calculate_fire_severity(result["detections"])
+                    
+                    alert_data = {
+                        "fire_detected": result["fire_detected"],
+                        "smoke_detected": result["smoke_detected"],
+                        "alert_type": alert_type,
+                        "detections": result["detections"],
+                        "confidence": result["max_confidence"],
+                        "severity": severity,
+                        "latitude": latitude,
+                        "longitude": longitude,
+                        "camera_id": camera_id,
+                        "detection_source": "video",
+                        "frame_number": frame_count,
+                        "timestamp": datetime.now().isoformat()
+                    }
+                    
+                    fire_alerts.append(alert_data)
+                    
+                    print(f"🔥 FIRE/SMOKE ALERT #{alert_count} at frame {frame_count}")
+                    print(f"   Type: {alert_type}, Severity: {severity}, Confidence: {result['max_confidence']:.2f}")
+                    
+                    if CONFIG.auto_notify_backend:
+                        try:
+                            notify_backend_fire(alert_data)
+                        except Exception as e:
+                            print(f"⚠️ Fire backend notification failed: {e}")
+        
+        cap.release()
+        
+        # Cleanup temp file
+        try:
+            os.unlink(temp_path)
+        except:
+            pass
+        
+        print(f"\n✅ Fire video processing complete: {frame_count} frames, {alert_count} alerts")
+        
+        return {
+            "status": "completed",
+            "total_frames": frame_count,
+            "frames_analyzed": frame_count // analyze_every_n,
+            "fire_alerts_detected": alert_count,
+            "fire_alerts": fire_alerts,
+            "message": f"Processed {frame_count} frames, detected {alert_count} fire/smoke alerts"
+        }
+    
+    except Exception as e:
+        import traceback
+        print(f"❌ Fire video processing failed: {str(e)}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Fire video processing failed: {str(e)}")
 
 
 if __name__ == "__main__":

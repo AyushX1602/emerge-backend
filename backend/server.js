@@ -39,6 +39,7 @@ const videoDetectionRoutes = require("./routes/videoDetection.routes");
 const aiRoutes = require("./routes/ai.routes");
 const cameraRoutes = require("./routes/camera.routes");
 const detectionRoutes = require("./routes/detection.routes");
+const fireRoutes = require("./routes/fire.routes");
 
 const server = http.createServer(app);
 socket.init(server);
@@ -70,12 +71,12 @@ app.get("/", (req, res) => {
 });
 
 async function checkDB() {
-  try {
-    await prisma.$connect();
-    console.log("✅ Database connected successfully");
-  } catch (err) {
-    console.error("❌ Database connection failed", err);
-  }
+    try {
+        await prisma.$connect();
+        console.log("✅ Database connected successfully");
+    } catch (err) {
+        console.error("❌ Database connection failed", err);
+    }
 }
 
 checkDB();
@@ -92,6 +93,7 @@ app.use("/api/video-detection", videoDetectionRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/cameras", cameraRoutes);
 app.use("/api/detections", detectionRoutes);
+app.use("/api/fire-alerts", fireRoutes);
 
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {

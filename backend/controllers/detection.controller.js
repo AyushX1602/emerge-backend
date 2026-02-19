@@ -38,9 +38,9 @@ exports.detectFromCamera = async (req, res) => {
     } else if (camera.videoPath) {
       aiPayload.video_path = camera.videoPath;
     } else {
-      return res.status(400).json({ 
-        success: false, 
-        message: "Camera has no RTSP URL or video path configured" 
+      return res.status(400).json({
+        success: false,
+        message: "Camera has no RTSP URL or video path configured"
       });
     }
 
@@ -73,7 +73,7 @@ exports.detectFromCamera = async (req, res) => {
     });
   } catch (error) {
     console.error("Error triggering camera detection:", error.message || error.code || error);
-    
+
     // Check if AI service is unreachable
     if (error.code === 'ECONNREFUSED') {
       return res.status(503).json({
@@ -81,7 +81,7 @@ exports.detectFromCamera = async (req, res) => {
         message: `AI service unreachable at ${AI_SERVICE_URL}. Please ensure the AI service is running.`,
       });
     }
-    
+
     if (error.response) {
       return res.status(error.response.status).json({
         success: false,
@@ -89,10 +89,10 @@ exports.detectFromCamera = async (req, res) => {
         error: error.response.data,
       });
     }
-    
-    res.status(500).json({ 
-      success: false, 
-      message: error.message || "Unknown error occurred" 
+
+    res.status(500).json({
+      success: false,
+      message: error.message || "Unknown error occurred"
     });
   }
 };
@@ -114,13 +114,13 @@ exports.detectFromVideo = async (req, res) => {
 
     // Build query params
     const queryParams = new URLSearchParams();
-    
+
     if (cameraId) {
       // If camera_id provided, fetch location from database
       const camera = await prisma.camera.findUnique({
         where: { cameraId },
       });
-      
+
       if (camera) {
         queryParams.append("camera_id", camera.cameraId);
         queryParams.append("latitude", camera.latitude);
@@ -160,7 +160,7 @@ exports.detectFromVideo = async (req, res) => {
     });
   } catch (error) {
     console.error("Error processing video:", error.message);
-    
+
     // Clean up file on error
     if (req.file && fs.existsSync(req.file.path)) {
       fs.unlinkSync(req.file.path);
@@ -283,5 +283,91 @@ exports.getCameraInfo = async (req, res) => {
   } catch (error) {
     console.error("Error fetching camera info:", error.message);
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// Trigger fire/smoke detection for a specific camera
+exports.detectFireFromCamera = async (req, res) => {
+  try {
+    const { cameraId } = req.params;
+    const { duration } = req.body;
+
+    const camera = await prisma.camera.findUnique({
+      where: { cameraId },
+    });
+
+    if (!camera) {
+      return res.status(404).json({ success: false, message: "Camera not found" });
+    }
+
+    if (!camera.isActive) {
+      return res.status(400).json({ success: false, message: "Camera is not active" });
+    }
+
+    const aiPayload = {
+      camera_id: camera.cameraId,
+      latitude: camera.latitude,
+      longitude: camera.longitude,
+      stream_type: camera.streamType,
+    };
+
+    if (camera.rtspUrl) {
+      aiPayload.stream_url = camera.rtspUrl;
+    } else if (camera.videoPath) {
+      aiPayload.video_path = camera.videoPath;
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: "Camera has no RTSP URL or video path configured",
+      });
+    }
+
+    if (duration) {
+      aiPayload.duration_seconds = parseInt(duration);
+    }
+
+    console.log(`🔥 Triggering fire detection for camera: ${camera.cameraId} (${camera.name})`);
+
+    const aiResponse = await axios.post(
+      `${AI_SERVICE_URL}/detect/fire/camera`,
+      aiPayload,
+      {
+        headers: { "Content-Type": "application/json" },
+        timeout: 300000,
+      }
+    );
+
+    res.json({
+      success: true,
+      message: "Fire detection started for camera",
+      camera: {
+        cameraId: camera.cameraId,
+        name: camera.name,
+        location: camera.location,
+      },
+      aiResponse: aiResponse.data,
+    });
+  } catch (error) {
+    console.error("Error triggering fire detection:", error.message || error.code || error);
+
+    if (error.code === "ECONNREFUSED") {
+      return res.status(503).json({
+        success: false,
+        message: `AI service unreachable at ${AI_SERVICE_URL}. Please ensure the AI service is running.`,
+      });
+    }
+
+    if (error.response) {
+      return res.status(error.response.status).json({
+        success: false,
+        message: "AI service error",
+        error: error.response.data,
+      });
+    }
+
+    res.status(500).json({
+      success: false,
+      message: error.message || "Unknown error occurred",
+    });
   }
 };

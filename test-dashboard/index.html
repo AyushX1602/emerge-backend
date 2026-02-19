@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EMERGE AI — Test Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0a0a0f;
+            --surface: #12121a;
+            --surface-hover: #1a1a25;
+            --border: #1e1e2e;
+            --text: #e4e4ed;
+            --text-dim: #7a7a8c;
+            --accent: #6c5ce7;
+            --accent-glow: rgba(108, 92, 231, 0.15);
+            --fire: #ff6b35;
+            --fire-glow: rgba(255, 107, 53, 0.15);
+            --success: #00c853;
+            --danger: #ff3d57;
+            --warning: #ffc107;
+            --radius: 12px;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* Header */
+        .header {
+            padding: 24px 40px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            backdrop-filter: blur(12px);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: rgba(10, 10, 15, 0.85);
+        }
+
+        .header h1 {
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+        }
+
+        .header h1 span { color: var(--fire); }
+
+        .status-dots {
+            display: flex;
+            gap: 16px;
+        }
+
+        .status-dot {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--text-dim);
+        }
+
+        .status-dot .dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: var(--text-dim);
+            transition: background 0.3s;
+        }
+
+        .status-dot .dot.online { background: var(--success); box-shadow: 0 0 6px var(--success); }
+        .status-dot .dot.offline { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+
+        /* Layout */
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 32px 40px 60px;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+        }
+
+        .grid .full-width { grid-column: 1 / -1; }
+
+        /* Cards */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 24px;
+            transition: border-color 0.3s;
+        }
+
+        .card:hover { border-color: #2a2a3e; }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .card-header .icon {
+            width: 36px; height: 36px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+        }
+
+        .icon-fire { background: var(--fire-glow); }
+        .icon-accident { background: var(--accent-glow); }
+        .icon-logs { background: rgba(0, 200, 83, 0.1); }
+        .icon-alerts { background: rgba(255, 193, 7, 0.1); }
+
+        .card-header h2 {
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .card-header .badge {
+            margin-left: auto;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 3px 8px;
+            border-radius: 6px;
+            background: var(--accent-glow);
+            color: var(--accent);
+        }
+
+        .badge-fire { background: var(--fire-glow); color: var(--fire); }
+
+        /* Upload Area */
+        .upload-area {
+            border: 2px dashed var(--border);
+            border-radius: var(--radius);
+            padding: 32px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .upload-area:hover, .upload-area.drag-over {
+            border-color: var(--accent);
+            background: var(--accent-glow);
+        }
+
+        .upload-area.fire:hover, .upload-area.fire.drag-over {
+            border-color: var(--fire);
+            background: var(--fire-glow);
+        }
+
+        .upload-area input[type="file"] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .upload-area .upload-icon { font-size: 32px; margin-bottom: 8px; }
+        .upload-area p { font-size: 13px; color: var(--text-dim); }
+        .upload-area .filename {
+            font-size: 12px;
+            color: var(--accent);
+            margin-top: 8px;
+            font-weight: 500;
+        }
+
+        /* Preview */
+        .preview-container {
+            margin-top: 16px;
+            border-radius: 8px;
+            overflow: hidden;
+            max-height: 280px;
+            display: none;
+        }
+
+        .preview-container img, .preview-container video {
+            width: 100%;
+            max-height: 280px;
+            object-fit: contain;
+            background: #000;
+            border-radius: 8px;
+        }
+
+        /* Buttons */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            width: 100%;
+            margin-top: 16px;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-fire {
+            background: var(--fire);
+            color: #fff;
+        }
+
+        .btn-fire:hover:not(:disabled) {
+            background: #e55a28;
+            box-shadow: 0 4px 20px rgba(255, 107, 53, 0.3);
+        }
+
+        .btn-accent {
+            background: var(--accent);
+            color: #fff;
+        }
+
+        .btn-accent:hover:not(:disabled) {
+            background: #5a4bd6;
+            box-shadow: 0 4px 20px rgba(108, 92, 231, 0.3);
+        }
+
+        .btn-outline {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--text);
+        }
+
+        .btn-outline:hover:not(:disabled) {
+            background: var(--surface-hover);
+        }
+
+        /* Results */
+        .result-area {
+            margin-top: 16px;
+            border-radius: 8px;
+            background: #0d0d14;
+            border: 1px solid var(--border);
+            padding: 16px;
+            font-size: 12px;
+            font-family: 'Courier New', monospace;
+            max-height: 300px;
+            overflow-y: auto;
+            display: none;
+            line-height: 1.6;
+            color: var(--text-dim);
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .result-area.visible { display: block; animation: fadeIn 0.3s; }
+
+        .result-area .tag {
+            display: inline-block;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            margin-right: 4px;
+        }
+
+        .tag-fire { background: var(--fire-glow); color: var(--fire); }
+        .tag-smoke { background: rgba(160, 160, 180, 0.15); color: #b0b0c0; }
+        .tag-accident { background: var(--accent-glow); color: var(--accent); }
+        .tag-high { background: rgba(255, 61, 87, 0.15); color: var(--danger); }
+        .tag-medium { background: rgba(255, 193, 7, 0.15); color: var(--warning); }
+        .tag-low { background: rgba(0, 200, 83, 0.1); color: var(--success); }
+
+        /* Alerts Log */
+        .alerts-list { max-height: 350px; overflow-y: auto; }
+
+        .alert-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            margin-bottom: 8px;
+            transition: background 0.2s;
+            animation: slideIn 0.3s;
+        }
+
+        .alert-item:hover { background: var(--surface-hover); }
+
+        .alert-item .alert-icon {
+            width: 32px; height: 32px;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            flex-shrink: 0;
+        }
+
+        .alert-item .alert-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .alert-item .alert-title {
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .alert-item .alert-meta {
+            font-size: 11px;
+            color: var(--text-dim);
+            margin-top: 2px;
+        }
+
+        .alert-item .alert-time {
+            font-size: 11px;
+            color: var(--text-dim);
+            flex-shrink: 0;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 40px 20px;
+            color: var(--text-dim);
+            font-size: 13px;
+        }
+
+        .empty-state .empty-icon { font-size: 32px; margin-bottom: 8px; opacity: 0.3; }
+
+        /* Loading spinner */
+        .spinner {
+            display: inline-block;
+            width: 14px; height: 14px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-top-color: #fff;
+            border-radius: 50%;
+            animation: spin 0.6s linear infinite;
+        }
+
+        /* Tab controls */
+        .tabs {
+            display: flex;
+            gap: 4px;
+            background: #0d0d14;
+            border-radius: 8px;
+            padding: 4px;
+            margin-bottom: 16px;
+        }
+
+        .tab {
+            flex: 1;
+            padding: 8px 12px;
+            border: none;
+            background: transparent;
+            color: var(--text-dim);
+            font-family: 'Inter', sans-serif;
+            font-size: 12px;
+            font-weight: 500;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .tab.active {
+            background: var(--surface-hover);
+            color: var(--text);
+        }
+
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        /* Progress bar */
+        .progress-bar {
+            height: 3px;
+            background: var(--border);
+            border-radius: 2px;
+            margin-top: 12px;
+            overflow: hidden;
+            display: none;
+        }
+
+        .progress-bar.active { display: block; }
+
+        .progress-bar .fill {
+            height: 100%;
+            background: var(--accent);
+            border-radius: 2px;
+            width: 0%;
+            transition: width 0.3s;
+            animation: indeterminate 1.5s infinite;
+        }
+
+        .progress-bar.fire .fill { background: var(--fire); }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(-8px); } }
+        @keyframes indeterminate {
+            0% { margin-left: 0; width: 30%; }
+            50% { margin-left: 40%; width: 40%; }
+            100% { margin-left: 100%; width: 30%; }
+        }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #2a2a3e; }
+
+        /* Toast */
+        .toast-container {
+            position: fixed;
+            top: 80px;
+            right: 24px;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .toast {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px 16px;
+            font-size: 13px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+            animation: slideIn 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 280px;
+        }
+
+        .toast.fire { border-left: 3px solid var(--fire); }
+        .toast.success { border-left: 3px solid var(--success); }
+        .toast.error { border-left: 3px solid var(--danger); }
+
+        @media (max-width: 768px) {
+            .grid { grid-template-columns: 1fr; }
+            .container { padding: 20px; }
+            .header { padding: 16px 20px; }
+        }
+    </style>
+</head>
+<body>
+    <header class="header">
+        <h1>🚨 EMERGE AI — <span>Test Dashboard</span></h1>
+        <div class="status-dots">
+            <div class="status-dot">
+                <div class="dot" id="fastapi-dot"></div>
+                <span>FastAPI :8000</span>
+            </div>
+            <div class="status-dot">
+                <div class="dot" id="nodejs-dot"></div>
+                <span>Node.js :5000</span>
+            </div>
+            <div class="status-dot">
+                <div class="dot" id="ws-dot"></div>
+                <span>WebSocket</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="toast-container" id="toast-container"></div>
+
+    <div class="container">
+        <div class="grid">
+
+            <!-- FIRE DETECTION — Image -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="icon icon-fire">🔥</div>
+                    <h2>Fire Detection — Image</h2>
+                    <span class="badge badge-fire">Frame</span>
+                </div>
+                <div class="upload-area fire" id="fire-image-upload">
+                    <input type="file" accept="image/*" id="fire-image-input">
+                    <div class="upload-icon">🖼️</div>
+                    <p>Drop an image or click to upload</p>
+                    <div class="filename" id="fire-image-name"></div>
+                </div>
+                <div class="preview-container" id="fire-image-preview">
+                    <img id="fire-image-img">
+                </div>
+                <button class="btn btn-fire" id="fire-image-btn" disabled>
+                    Detect Fire & Smoke
+                </button>
+                <div class="progress-bar fire" id="fire-image-progress"><div class="fill"></div></div>
+                <div class="result-area" id="fire-image-result"></div>
+            </div>
+
+            <!-- FIRE DETECTION — Video -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="icon icon-fire">🔥</div>
+                    <h2>Fire Detection — Video</h2>
+                    <span class="badge badge-fire">Video</span>
+                </div>
+                <div class="upload-area fire" id="fire-video-upload">
+                    <input type="file" accept="video/*" id="fire-video-input">
+                    <div class="upload-icon">🎬</div>
+                    <p>Drop a video or click to upload</p>
+                    <div class="filename" id="fire-video-name"></div>
+                </div>
+                <div class="preview-container" id="fire-video-preview">
+                    <video id="fire-video-vid" controls muted></video>
+                </div>
+                <button class="btn btn-fire" id="fire-video-btn" disabled>
+                    Detect Fire & Smoke in Video
+                </button>
+                <div class="progress-bar fire" id="fire-video-progress"><div class="fill"></div></div>
+                <div class="result-area" id="fire-video-result"></div>
+            </div>
+
+            <!-- ACCIDENT DETECTION — Video -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="icon icon-accident">🚗</div>
+                    <h2>Accident Detection — Video</h2>
+                    <span class="badge">YOLO + CNN</span>
+                </div>
+                <div class="upload-area" id="accident-video-upload">
+                    <input type="file" accept="video/*" id="accident-video-input">
+                    <div class="upload-icon">🎬</div>
+                    <p>Drop a video or click to upload</p>
+                    <div class="filename" id="accident-video-name"></div>
+                </div>
+                <div class="preview-container" id="accident-video-preview">
+                    <video id="accident-video-vid" controls muted></video>
+                </div>
+                <button class="btn btn-accent" id="accident-video-btn" disabled>
+                    Detect Accidents
+                </button>
+                <div class="progress-bar" id="accident-video-progress"><div class="fill"></div></div>
+                <div class="result-area" id="accident-video-result"></div>
+            </div>
+
+            <!-- REAL-TIME ALERTS -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="icon icon-alerts">⚡</div>
+                    <h2>Real-time Alerts</h2>
+                    <span class="badge" id="alert-count">0 alerts</span>
+                </div>
+                <div class="tabs">
+                    <button class="tab active" onclick="switchAlertTab('live')">Live</button>
+                    <button class="tab" onclick="switchAlertTab('fire')">Fire Alerts</button>
+                    <button class="tab" onclick="switchAlertTab('accidents')">Accidents</button>
+                </div>
+                <div class="tab-content active" id="tab-live">
+                    <div class="alerts-list" id="live-alerts">
+                        <div class="empty-state">
+                            <div class="empty-icon">📡</div>
+                            <p>Listening for real-time events...</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="tab-content" id="tab-fire">
+                    <div class="alerts-list" id="fire-alerts-list">
+                        <div class="empty-state">
+                            <div class="empty-icon">🔥</div>
+                            <p>No fire alerts yet</p>
+                        </div>
+                    </div>
+                    <button class="btn btn-outline" onclick="loadFireAlerts()">Refresh Fire Alerts</button>
+                </div>
+                <div class="tab-content" id="tab-accidents">
+                    <div class="alerts-list" id="accident-alerts-list">
+                        <div class="empty-state">
+                            <div class="empty-icon">🚗</div>
+                            <p>No accidents detected yet</p>
+                        </div>
+                    </div>
+                    <button class="btn btn-outline" onclick="loadAccidents()">Refresh Accidents</button>
+                </div>
+            </div>
+
+            <!-- LOGS -->
+            <div class="card full-width">
+                <div class="card-header">
+                    <div class="icon icon-logs">📋</div>
+                    <h2>API Logs</h2>
+                    <button class="btn btn-outline" style="width:auto;margin:0;padding:6px 12px;font-size:11px" onclick="clearLogs()">Clear</button>
+                </div>
+                <div class="result-area visible" id="api-logs" style="max-height:200px">Waiting for API calls...\n</div>
+            </div>
+
+        </div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+        const FASTAPI = 'http://localhost:8000';
+        const NODEJS  = 'http://localhost:5000';
+        let alertCounter = 0;
+
+        // ─── Health Checks ───────────────────────────────────────
+        async function checkHealth() {
+            try {
+                const r = await fetch(`${FASTAPI}/health`);
+                const d = await r.json();
+                document.getElementById('fastapi-dot').className = 'dot ' + (d.status === 'healthy' ? 'online' : 'offline');
+            } catch { document.getElementById('fastapi-dot').className = 'dot offline'; }
+
+            try {
+                const r = await fetch(`${NODEJS}/api/fire-alerts`);
+                document.getElementById('nodejs-dot').className = 'dot ' + (r.ok ? 'online' : 'offline');
+            } catch { document.getElementById('nodejs-dot').className = 'dot offline'; }
+        }
+
+        checkHealth();
+        setInterval(checkHealth, 15000);
+
+        // ─── WebSocket ───────────────────────────────────────────
+        let socket;
+        try {
+            socket = io(NODEJS, { transports: ['websocket', 'polling'] });
+            socket.on('connect', () => {
+                document.getElementById('ws-dot').className = 'dot online';
+                log('📡 WebSocket connected');
+            });
+            socket.on('disconnect', () => {
+                document.getElementById('ws-dot').className = 'dot offline';
+                log('📡 WebSocket disconnected');
+            });
+            socket.on('FIRE_ALERT_DETECTED', (data) => {
+                log('🔥 WS Event: FIRE_ALERT_DETECTED');
+                addLiveAlert('fire', data);
+                showToast(`🔥 Fire Alert: ${data.type} (${data.severity})`, 'fire');
+            });
+            socket.on('ACCIDENT_CONFIRMED', (data) => {
+                log('🚗 WS Event: ACCIDENT_CONFIRMED');
+                addLiveAlert('accident', data);
+                showToast(`🚗 Accident Confirmed (severity: ${data.severity})`, 'fire');
+            });
+        } catch(e) {
+            document.getElementById('ws-dot').className = 'dot offline';
+        }
+
+        // ─── File Uploads ────────────────────────────────────────
+        function setupUpload(inputId, nameId, previewId, previewEl, btnId, type) {
+            const input = document.getElementById(inputId);
+            const nameEl = document.getElementById(nameId);
+            const preview = document.getElementById(previewId);
+            const media = document.getElementById(previewEl);
+            const btn = document.getElementById(btnId);
+
+            input.addEventListener('change', () => {
+                const file = input.files[0];
+                if (!file) return;
+                nameEl.textContent = file.name;
+                btn.disabled = false;
+
+                const url = URL.createObjectURL(file);
+                if (type === 'image') {
+                    media.src = url;
+                } else {
+                    media.src = url;
+                }
+                preview.style.display = 'block';
+            });
+        }
+
+        setupUpload('fire-image-input', 'fire-image-name', 'fire-image-preview', 'fire-image-img', 'fire-image-btn', 'image');
+        setupUpload('fire-video-input', 'fire-video-name', 'fire-video-preview', 'fire-video-vid', 'fire-video-btn', 'video');
+        setupUpload('accident-video-input', 'accident-video-name', 'accident-video-preview', 'accident-video-vid', 'accident-video-btn', 'video');
+
+        // Drag-over effects
+        document.querySelectorAll('.upload-area').forEach(area => {
+            area.addEventListener('dragover', () => area.classList.add('drag-over'));
+            area.addEventListener('dragleave', () => area.classList.remove('drag-over'));
+            area.addEventListener('drop', () => area.classList.remove('drag-over'));
+        });
+
+        // ─── Fire Image Detection ────────────────────────────────
+        document.getElementById('fire-image-btn').addEventListener('click', async () => {
+            const file = document.getElementById('fire-image-input').files[0];
+            if (!file) return;
+
+            const btn = document.getElementById('fire-image-btn');
+            const progress = document.getElementById('fire-image-progress');
+            const resultEl = document.getElementById('fire-image-result');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Analyzing...';
+            progress.classList.add('active');
+
+            log(`🔥 POST ${FASTAPI}/detect/fire/frame — ${file.name}`);
+
+            try {
+                const base64 = await fileToBase64(file);
+                const payload = {
+                    frame_base64: base64,
+                    camera_id: 'DASHBOARD_TEST',
+                    latitude: 28.6139,
+                    longitude: 77.2090
+                };
+
+                const r = await fetch(`${FASTAPI}/detect/fire/frame`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await r.json();
+                log(`✅ Response: ${data.fire_detected ? 'FIRE' : 'No fire'}, ${data.smoke_detected ? 'SMOKE' : 'No smoke'}, confidence: ${data.confidence}`);
+
+                resultEl.innerHTML = formatFireResult(data);
+                resultEl.classList.add('visible');
+            } catch (e) {
+                log(`❌ Error: ${e.message}`);
+                resultEl.innerHTML = `❌ Error: ${e.message}`;
+                resultEl.classList.add('visible');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = 'Detect Fire & Smoke';
+                progress.classList.remove('active');
+            }
+        });
+
+        // ─── Fire Video Detection ────────────────────────────────
+        document.getElementById('fire-video-btn').addEventListener('click', async () => {
+            const file = document.getElementById('fire-video-input').files[0];
+            if (!file) return;
+
+            const btn = document.getElementById('fire-video-btn');
+            const progress = document.getElementById('fire-video-progress');
+            const resultEl = document.getElementById('fire-video-result');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Processing video...';
+            progress.classList.add('active');
+
+            log(`🔥 POST ${FASTAPI}/detect/fire/video — ${file.name} (${(file.size/1024/1024).toFixed(1)}MB)`);
+
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const r = await fetch(`${FASTAPI}/detect/fire/video?latitude=28.6139&longitude=77.2090&camera_id=DASHBOARD_TEST`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await r.json();
+                log(`✅ Video: ${data.total_frames} frames, ${data.fire_alerts_detected} alerts`);
+
+                resultEl.innerHTML = formatVideoResult(data, 'fire');
+                resultEl.classList.add('visible');
+            } catch (e) {
+                log(`❌ Error: ${e.message}`);
+                resultEl.innerHTML = `❌ Error: ${e.message}`;
+                resultEl.classList.add('visible');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = 'Detect Fire & Smoke in Video';
+                progress.classList.remove('active');
+            }
+        });
+
+        // ─── Accident Video Detection ────────────────────────────
+        document.getElementById('accident-video-btn').addEventListener('click', async () => {
+            const file = document.getElementById('accident-video-input').files[0];
+            if (!file) return;
+
+            const btn = document.getElementById('accident-video-btn');
+            const progress = document.getElementById('accident-video-progress');
+            const resultEl = document.getElementById('accident-video-result');
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Processing video...';
+            progress.classList.add('active');
+
+            log(`🚗 POST ${FASTAPI}/detect/video — ${file.name} (${(file.size/1024/1024).toFixed(1)}MB)`);
+
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const r = await fetch(`${FASTAPI}/detect/video?latitude=28.6139&longitude=77.2090&camera_id=DASHBOARD_TEST`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await r.json();
+                log(`✅ Video: ${data.total_frames} frames, ${data.accidents_detected} accidents`);
+
+                resultEl.innerHTML = formatVideoResult(data, 'accident');
+                resultEl.classList.add('visible');
+            } catch (e) {
+                log(`❌ Error: ${e.message}`);
+                resultEl.innerHTML = `❌ Error: ${e.message}`;
+                resultEl.classList.add('visible');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = 'Detect Accidents';
+                progress.classList.remove('active');
+            }
+        });
+
+        // ─── Load DB Records ──────────────────────────────────────
+        async function loadFireAlerts() {
+            log('📋 GET /api/fire-alerts');
+            try {
+                const r = await fetch(`${NODEJS}/api/fire-alerts`);
+                const data = await r.json();
+                const list = document.getElementById('fire-alerts-list');
+
+                if (!data.fireAlerts || data.fireAlerts.length === 0) {
+                    list.innerHTML = '<div class="empty-state"><div class="empty-icon">🔥</div><p>No fire alerts in database</p></div>';
+                    return;
+                }
+
+                list.innerHTML = data.fireAlerts.map(a => `
+                    <div class="alert-item">
+                        <div class="alert-icon icon-fire">🔥</div>
+                        <div class="alert-info">
+                            <div class="alert-title">
+                                <span class="tag tag-fire">${a.type}</span>
+                                <span class="tag tag-${a.severity.toLowerCase()}">${a.severity}</span>
+                            </div>
+                            <div class="alert-meta">Conf: ${(a.confidence * 100).toFixed(1)}% · ${a.cameraId || 'Unknown'} · ${a.latitude?.toFixed(4)}, ${a.longitude?.toFixed(4)}</div>
+                        </div>
+                        <div class="alert-time">${new Date(a.createdAt).toLocaleTimeString()}</div>
+                    </div>
+                `).join('');
+                log(`✅ ${data.fireAlerts.length} fire alerts loaded`);
+            } catch (e) { log(`❌ ${e.message}`); }
+        }
+
+        async function loadAccidents() {
+            log('📋 GET /api/accidents');
+            try {
+                const r = await fetch(`${NODEJS}/api/accidents`);
+                const data = await r.json();
+                const list = document.getElementById('accident-alerts-list');
+                const accidents = data.accidents || data || [];
+
+                if (!Array.isArray(accidents) || accidents.length === 0) {
+                    list.innerHTML = '<div class="empty-state"><div class="empty-icon">🚗</div><p>No accidents in database</p></div>';
+                    return;
+                }
+
+                list.innerHTML = accidents.map(a => `
+                    <div class="alert-item">
+                        <div class="alert-icon icon-accident">🚗</div>
+                        <div class="alert-info">
+                            <div class="alert-title">
+                                <span class="tag tag-accident">ACCIDENT</span>
+                                <span class="tag tag-${(a.severity||'medium').toLowerCase()}">${a.severity || 'UNKNOWN'}</span>
+                            </div>
+                            <div class="alert-meta">${a.latitude?.toFixed(4)}, ${a.longitude?.toFixed(4)}</div>
+                        </div>
+                        <div class="alert-time">${new Date(a.createdAt).toLocaleTimeString()}</div>
+                    </div>
+                `).join('');
+                log(`✅ ${accidents.length} accidents loaded`);
+            } catch (e) { log(`❌ ${e.message}`); }
+        }
+
+        // ─── Helpers ──────────────────────────────────────────────
+        function fileToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const base64 = reader.result.split(',')[1];
+                    resolve(base64);
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function formatFireResult(data) {
+            let html = '';
+            if (data.fire_detected || data.smoke_detected) {
+                html += `<span class="tag tag-${data.alert_type === 'FIRE_AND_SMOKE' ? 'fire' : data.alert_type === 'FIRE' ? 'fire' : 'smoke'}">${data.alert_type}</span>`;
+                html += `<span class="tag tag-${data.severity?.toLowerCase()}">${data.severity}</span>\n\n`;
+            } else {
+                html += '✅ No fire or smoke detected\n\n';
+            }
+
+            html += `Confidence: ${(data.confidence * 100).toFixed(1)}%\n`;
+            html += `Detections: ${data.detections?.length || 0}\n\n`;
+
+            if (data.detections && data.detections.length > 0) {
+                data.detections.forEach((d, i) => {
+                    html += `[${i+1}] ${d.class_name} — ${(d.confidence * 100).toFixed(1)}%  (${d.box.x1},${d.box.y1})→(${d.box.x2},${d.box.y2})\n`;
+                });
+            }
+
+            return html;
+        }
+
+        function formatVideoResult(data, type) {
+            let html = `Status: ${data.status}\n`;
+            html += `Frames: ${data.total_frames} total, ${data.frames_analyzed} analyzed\n`;
+
+            if (type === 'fire') {
+                html += `Fire Alerts: ${data.fire_alerts_detected}\n\n`;
+                if (data.fire_alerts && data.fire_alerts.length > 0) {
+                    data.fire_alerts.forEach((a, i) => {
+                        html += `<span class="tag tag-fire">${a.alert_type}</span> <span class="tag tag-${a.severity?.toLowerCase()}">${a.severity}</span> Frame ${a.frame_number} — ${(a.confidence * 100).toFixed(1)}%\n`;
+                    });
+                }
+            } else {
+                html += `Accidents: ${data.accidents_detected}\n\n`;
+                if (data.accidents && data.accidents.length > 0) {
+                    data.accidents.forEach((a, i) => {
+                        html += `<span class="tag tag-accident">ACCIDENT</span> <span class="tag tag-${(a.severity||'medium').toLowerCase()}">${a.severity}</span> Conf: ${(a.confidence * 100).toFixed(1)}%\n`;
+                    });
+                }
+            }
+
+            return html;
+        }
+
+        function switchAlertTab(tab) {
+            document.querySelectorAll('.tabs .tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            event.target.classList.add('active');
+            document.getElementById(`tab-${tab}`).classList.add('active');
+        }
+
+        function addLiveAlert(type, data) {
+            alertCounter++;
+            document.getElementById('alert-count').textContent = `${alertCounter} alerts`;
+
+            const list = document.getElementById('live-alerts');
+            if (list.querySelector('.empty-state')) list.innerHTML = '';
+
+            const icon = type === 'fire' ? '🔥' : '🚗';
+            const iconClass = type === 'fire' ? 'icon-fire' : 'icon-accident';
+            const title = type === 'fire'
+                ? `${data.type || 'FIRE'} — ${data.severity || 'UNKNOWN'}`
+                : `Accident — ${data.severity || 'UNKNOWN'}`;
+
+            const item = document.createElement('div');
+            item.className = 'alert-item';
+            item.innerHTML = `
+                <div class="alert-icon ${iconClass}">${icon}</div>
+                <div class="alert-info">
+                    <div class="alert-title">${title}</div>
+                    <div class="alert-meta">Confidence: ${((data.confidence || 0) * 100).toFixed(1)}%</div>
+                </div>
+                <div class="alert-time">${new Date().toLocaleTimeString()}</div>
+            `;
+            list.prepend(item);
+        }
+
+        function log(msg) {
+            const el = document.getElementById('api-logs');
+            const time = new Date().toLocaleTimeString();
+            el.innerHTML += `<span style="color:#555">[${time}]</span> ${msg}\n`;
+            el.scrollTop = el.scrollHeight;
+        }
+
+        function clearLogs() {
+            document.getElementById('api-logs').innerHTML = '';
+        }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.innerHTML = message;
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 4000);
+        }
+    </script>
+</body>
+</html>

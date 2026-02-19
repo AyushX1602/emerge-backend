@@ -46,4 +46,7 @@ router.post("/monitoring/stop/:cameraId", detectionController.stopCameraMonitori
 // Get camera info (used by AI service)
 router.get("/camera-info/:cameraId", detectionController.getCameraInfo);
 
+// Fire/smoke detection for a specific camera
+router.post("/fire/camera/:cameraId", detectionController.detectFireFromCamera);
+
 module.exports = router;

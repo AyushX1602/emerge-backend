@@ -26,45 +26,45 @@ model Accident {
   id         String   @id @default(uuid())
   latitude   Float
   longitude  Float
-  severity   String    //low || medium || high
-  detectedBy String    //camera || manual
-  confidence  Float?
-  cameraId    String?
-  createdAt DateTime @default(now())
+  severity   String //low || medium || high
+  detectedBy String //camera || manual
+  confidence Float?
+  cameraId   String?
+  createdAt  DateTime @default(now())
 
-  dispatch   Dispatch?
+  dispatch Dispatch?
 }
 
 model Ambulance {
-  id         String  @id @default(uuid())
-  vehicleNo  String  @unique
-  latitude   Float
-  longitude  Float
-  status     String  //available || busy || EN_ROUTE || ARRIVED
-  updatedAt  DateTime  @updatedAt
+  id        String   @id @default(uuid())
+  vehicleNo String   @unique
+  latitude  Float
+  longitude Float
+  status    String //available || busy || EN_ROUTE || ARRIVED
+  updatedAt DateTime @updatedAt
 
   dispatches Dispatch[]
 }
 
 model Hospital {
-  id         String  @id @default(uuid())
-  name       String
-  latitude   Float
-  longitude  Float
-  beds       Int
-  updatedAt  DateTime  @updatedAt
+  id        String   @id @default(uuid())
+  name      String
+  latitude  Float
+  longitude Float
+  beds      Int
+  updatedAt DateTime @updatedAt
 
   dispatches Dispatch[]
 }
 
 model Dispatch {
-  id          String  @id @default(uuid())
-  accidentId  String  @unique
+  id          String @id @default(uuid())
+  accidentId  String @unique
   ambulanceId String
   hospitalId  String
 
-  startTime   DateTime @default(now())
-  endtime     DateTime?
+  startTime DateTime  @default(now())
+  endtime   DateTime?
 
   // Route information for navigation
   routeProvider    String?
@@ -72,14 +72,14 @@ model Dispatch {
   routeDurationSec Int?
   routeGeometry    Json?
 
-  accident    Accident  @relation(fields: [accidentId], references: [id])
-  ambulance   Ambulance @relation(fields: [ambulanceId], references: [id])
-  hospital    Hospital  @relation(fields: [hospitalId], references: [id])
+  accident  Accident  @relation(fields: [accidentId], references: [id])
+  ambulance Ambulance @relation(fields: [ambulanceId], references: [id])
+  hospital  Hospital  @relation(fields: [hospitalId], references: [id])
 }
 
 model TrafficSignal {
-  id         String @id @default(uuid())
-  junctionId String @unique
+  id         String   @id @default(uuid())
+  junctionId String   @unique
   latitude   Float
   longitude  Float
   state      String //RED|| GREEN || NORMAL
@@ -87,17 +87,28 @@ model TrafficSignal {
 }
 
 model Camera {
-  id          String   @id @default(uuid())
-  cameraId    String   @unique
-  name        String
-  location    String
-  latitude    Float
-  longitude   Float
-  rtspUrl     String?
-  videoPath   String?
-  streamType  String   @default("RTSP") // RTSP || FILE || HTTP
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(uuid())
+  cameraId   String   @unique
+  name       String
+  location   String
+  latitude   Float
+  longitude  Float
+  rtspUrl    String?
+  videoPath  String?
+  streamType String   @default("RTSP") // RTSP || FILE || HTTP
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 }
 
+model FireAlert {
+  id         String   @id @default(uuid())
+  type       String // "FIRE" || "SMOKE" || "FIRE_AND_SMOKE"
+  latitude   Float
+  longitude  Float
+  severity   String // "LOW" || "MEDIUM" || "HIGH"
+  confidence Float
+  detectedBy String // "CAMERA" || "MANUAL"
+  cameraId   String?
+  createdAt  DateTime @default(now())
+}
