@@ -62,9 +62,6 @@ model/data/auto_label/
 __pycache__/
 *.pyc
 
-# Models
-*.pt
-*.tflite
 
 # Videos
 *.mp4
@@ -74,4 +71,3 @@ __pycache__/
 model/models/
 *.h5
 *.pth
-*.tflite
